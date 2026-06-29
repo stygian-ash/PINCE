@@ -25,14 +25,14 @@ pub const Module = if (common.is_windows) WINEModule else NativeModule;
 
 /// Find + bind the runtime module and confirm "core" resolves through it.
 /// - core: a symbol that must exist (proves it is the expected runtime).
-/// - substr: identifies the mapped module file in /proc/self/maps.
+/// - substrs: identifies one or more possibilities for the mapped module file in /proc/self/maps.
 /// Returns null when the module isn't present or isn't the expected runtime.
 pub fn open(
     allocator: std.mem.Allocator,
     core: [*:0]const u8,
-    substr: []const u8,
+    substrs: []const []const u8,
 ) ?Module {
-    return if (common.is_windows) openWindows(core, substr) else openNative(allocator, core, substr);
+    return if (common.is_windows) openWindows(core, substrs) else openNative(allocator, core, substrs);
 }
 
 // native (ELF)
@@ -78,19 +78,22 @@ fn findModulePath(allocator: std.mem.Allocator, substr: []const u8, buf: []u8) ?
 fn openNative(
     allocator: std.mem.Allocator,
     core: [*:0]const u8,
-    substr: []const u8,
+    substrs: []const []const u8,
 ) ?NativeModule {
     // Try the global scope first, works when the runtime is linked into the executable or was loaded RTLD_GLOBAL.
     var h = std.c.dlopen(null, std.c.RTLD{ .NOW = true });
-    if (std.c.dlsym(h, core) == null) {
+    if (std.c.dlsym(h, core) != null) {
+        return .{ .handle = h };
+    }
+    for (substrs) |substr| {
         // Unity usually loads its runtime with RTLD_LOCAL so the exports aren't global.
         // Attach to the already mapped copy by path (NOLOAD won't map a second).
         var find_buf: [4096]u8 = undefined;
-        const path = findModulePath(allocator, substr, &find_buf) orelse return null;
+        const path = findModulePath(allocator, substr, &find_buf) orelse continue;
         h = std.c.dlopen(path.ptr, std.c.RTLD{ .NOW = true, .NOLOAD = true });
-        if (h == null or std.c.dlsym(h, core) == null) return null;
+        if (h != null and std.c.dlsym(h, core) != null) return .{ .handle = h };
     }
-    return .{ .handle = h };
+    return null;
 }
 
 // WINE (PE)
@@ -147,13 +150,16 @@ fn parsePe(base: [*]const u8) ?WINEModule {
 
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?[*:0]const u16) callconv(.winapi) ?*anyopaque;
 
-fn openWindows(core: [*:0]const u8, substr: []const u8) ?WINEModule {
-    var wbuf: [256]u16 = undefined;
-    if (substr.len >= wbuf.len) return null;
-    for (substr, 0..) |c, i| wbuf[i] = c; // runtime DLL names are ASCII
-    wbuf[substr.len] = 0;
-    const handle = GetModuleHandleW(@ptrCast(&wbuf)) orelse return null; // HMODULE == image base
-    const mod = parsePe(@ptrCast(handle)) orelse return null;
-    if (mod.lookup(core) == null) return null; // mapped but not the expected runtime
-    return mod;
+fn openWindows(core: [*:0]const u8, substrs: []const []const u8) ?WINEModule {
+    for (substrs) |substr| {
+        var wbuf: [256]u16 = undefined;
+        if (substr.len >= wbuf.len) continue;
+        for (substr, 0..) |c, i| wbuf[i] = c; // runtime DLL names are ASCII
+        wbuf[substr.len] = 0;
+        const handle = GetModuleHandleW(@ptrCast(&wbuf)) orelse continue; // HMODULE == image base
+        const mod = parsePe(@ptrCast(handle)) orelse continue;
+        if (mod.lookup(core) == null) continue; // mapped but not the expected runtime
+        return mod;
+    }
+    return null;
 }

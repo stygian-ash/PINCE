@@ -107,8 +107,11 @@ const MonoApi = struct {
 pub fn load(allocator: std.mem.Allocator) !?rt.Backend {
     // Bind the runtime module using the resolver.
     // ELF -> dlopen/dlsym, PE -> export parsing.
-    const substr = if (common.is_windows) "mono-2.0-bdwgc.dll" else "libmono";
-    const mod = resolver.open(allocator, "mono_get_root_domain", substr) orelse return null;
+    const substrs = if (common.is_windows)
+        [_][]const u8{ "mono-2.0-bdwgc.dll", "libmono-2.0-x86.dll", "libmono-2.0-x86_64.dll" }
+    else
+        [_][]const u8{"libmono"};
+    const mod = resolver.open(allocator, "mono_get_root_domain", &substrs) orelse return null;
 
     const api = try allocator.create(MonoApi);
     api.* = .{

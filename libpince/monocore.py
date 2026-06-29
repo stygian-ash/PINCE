@@ -32,12 +32,18 @@ from .libmemscan.memscan import Libmemscan, DataType, MatchType, ScanLevel
 # The active collector connection for the current process or None.
 _client: "MonoClient | None" = None
 
+# This is order dependent: both Linux and Windows builds of FNA games map FNA.dll, but only Windows
+# versions link to libmono-2.0-x86.dll. Linux builds have an executable that statically links the
+# mono runtime. Since this is hard to detect by other means, we use FNA.dll on ELF executables as a
+# stand-in and rely on libmono-2.0-x86.dll being detected first under Wine/Proton.
 _RUNTIME_PATTERNS = [
+    ("mono", "pe", r"mono-2\.0-bdwgc\.dll"),
+    ("mono", "pe", r"libmono-2\.0-x86(_64)?\.dll"),
     ("mono", "elf", r"libmono(sgen|bdwgc)?-2\.0\.so"),
     ("mono", "elf", r"^mono-sgen$|^mono-boehm$|^mono$"),
-    ("mono", "pe", r"mono-2\.0-bdwgc\.dll"),
-    ("il2cpp", "elf", r"GameAssembly\.so"),
+    ("mono", "elf", r"^FNA\.dll"),
     ("il2cpp", "pe", r"GameAssembly\.dll"),
+    ("il2cpp", "elf", r"GameAssembly\.so"),
 ]
 
 
